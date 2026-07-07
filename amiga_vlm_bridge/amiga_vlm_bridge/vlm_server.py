@@ -26,14 +26,20 @@ class VlmServer(Node):
     def __init__(self):
         super().__init__("vlm_server")
 
-        self.declare_parameter("image_topic", "/zed/zed_node/rgb/color/rect/image")
+        self.declare_parameter("image_topic", "/camera/image_raw")
         self.declare_parameter("loop_start_service", "/vlm/start")
         self.declare_parameter("loop_stop_service", "/vlm/stop")
         self.declare_parameter("default_loop_interval_sec", 2.0)
-        self.declare_parameter("vlm_url", "http://localhost:9000/v1/chat/completions")
+        # Ollama's NATIVE chat endpoint. The OpenAI-compatible /v1 endpoint must
+        # not be used with qwen3-vl: it cannot disable thinking, so the model
+        # burns the token budget with reasoning and returns empty answers.
+        self.declare_parameter("vlm_url", "http://localhost:11434/api/chat")
+        # -instruct variant: the thinking-capable build randomly emits <think>
+        # blocks even with "think": false and burns the token budget.
+        self.declare_parameter("model", "qwen3-vl:8b-instruct")
         self.declare_parameter("system_prompt", "You are a helpful AI assistant.")
         self.declare_parameter("max_tokens", 256)
-        self.declare_parameter("min_tokens", 1)
+        self.declare_parameter("keep_alive", "30m")
         self.declare_parameter("jpeg_quality", 85)
         self.declare_parameter("http_timeout_sec", 180.0)
 
@@ -42,9 +48,10 @@ class VlmServer(Node):
         self._loop_stop_name: str = self.get_parameter("loop_stop_service").value
         self._default_interval: float = float(self.get_parameter("default_loop_interval_sec").value)
         self._vlm_url: str = self.get_parameter("vlm_url").value
+        self._model: str = self.get_parameter("model").value
         self._system_prompt: str = self.get_parameter("system_prompt").value
         self._max_tokens: int = int(self.get_parameter("max_tokens").value)
-        self._min_tokens: int = int(self.get_parameter("min_tokens").value)
+        self._keep_alive: str = self.get_parameter("keep_alive").value
         self._jpeg_quality: int = int(self.get_parameter("jpeg_quality").value)
         self._http_timeout: float = float(self.get_parameter("http_timeout_sec").value)
 
@@ -199,27 +206,24 @@ class VlmServer(Node):
         if not ok:
             return "", "Failed to encode image"
 
-        data_url = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("utf-8")
+        image_b64 = base64.b64encode(buf.tobytes()).decode("utf-8")
 
         payload = {
+            "model": self._model,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": data_url}},
-                    ],
-                },
+                {"role": "user", "content": prompt, "images": [image_b64]},
             ],
-            "max_tokens": self._max_tokens,
-            "min_tokens": self._min_tokens,
+            "think": False,
+            "stream": False,
+            "keep_alive": self._keep_alive,
+            "options": {"num_predict": self._max_tokens},
         }
 
         try:
             r = requests.post(self._vlm_url, json=payload, timeout=self._http_timeout)
             r.raise_for_status()
-            answer = r.json()["choices"][0]["message"]["content"]
+            answer = r.json()["message"]["content"]
             return answer, ""
         except Exception as e:
             return "", str(e)
