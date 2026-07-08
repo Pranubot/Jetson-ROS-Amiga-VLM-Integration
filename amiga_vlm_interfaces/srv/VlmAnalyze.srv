@@ -1,0 +1,10 @@
+# Analyze the latest cached camera frame with the VLM.
+string prompt        # empty = use the server's default_prompt parameter
+string context       # free-text tag stored in the saved report (e.g. which action failed)
+bool save            # if true, persist frame + analysis under the server's incidents_dir
+---
+bool success
+string answer
+string image_path    # absolute path of the saved frame (empty unless save was true)
+string report_path   # absolute path of the saved JSON report (empty unless save was true)
+string error

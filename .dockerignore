@@ -1,3 +1,5 @@
 build/
 install/
 log/
+vlm-demo/frames/
+vlm-demo/jetson/incidents/
